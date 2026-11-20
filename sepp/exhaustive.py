@@ -10,8 +10,8 @@ from sepp.alignment import (MutableAlignment, ExtendedAlignment,
                             hamming_distance)
 from sepp.problem import SeppProblem, RootProblem
 from dendropy.datamodel.treemodel import Tree
-from sepp.jobs import (HMMBuildJob, HMMSearchJob, HMMAlignJob, PplacerJob,
-                       MergeJsonJob)
+from sepp.jobs import HMMBuildJob, HMMSearchJob, HMMAlignJob, PplacerJob
+from sepp.jplace_merge import merge as merge_jplaces
 from sepp.scheduler import JobPool, Join
 from sepp import get_logger
 from sepp.math_utils import lcm
@@ -268,28 +268,21 @@ class ExhaustiveAlgorithm(AbstractAlgorithm):
                     extended_alignment, convert_to_string=True)
         self.results = fullExtendedAlignment
 
-        mergeinput = []
-        '''Append main tree to merge input'''
-        mergeinput.append(
-            "%s;" % (self.root_problem.subtree.compose_newick(labels=True)))
+        '''Merge the subsets' placements onto the main tree'''
+        main_tree = "%s;" % (
+            self.root_problem.subtree.compose_newick(labels=True))
+        subsets = []
         for pp in self.root_problem.get_children():
             assert isinstance(pp, SeppProblem)
             for i in range(0, self.root_problem.fragment_chunks):
                 if (pp.get_job_result_by_name(
                         get_placement_job_name(i)) is None):
                     continue
-                '''Append subset trees and json locations to merge input'''
-                mergeinput.append(
-                    "%s;\n%s" % (
-                        pp.subtree.compose_newick(labels=True),
-                        pp.get_job_result_by_name(get_placement_job_name(i))))
-        mergeinput.append("")
-        mergeinput.append("")
-        meregeinputstring = "\n".join(mergeinput)
-        mergeJsonJob = MergeJsonJob()
-        mergeJsonJob.setup(meregeinputstring,
-                           self.get_output_filename("placement.json"))
-        mergeJsonJob.run()
+                subsets.append((
+                    "%s;" % pp.subtree.compose_newick(labels=True),
+                    pp.get_job_result_by_name(get_placement_job_name(i))))
+        merge_jplaces(main_tree, subsets,
+                      self.get_output_filename("placement.json"))
 
     def output_results(self):
         """ Merged json file is already saved in merge_results function and
