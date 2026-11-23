@@ -3,7 +3,6 @@ SEPP's placement output. It replaces tools/merge/seppJsonMerger.jar; the
 reference outputs in data/jplace_merge/ were made with that jar (see the
 README there).
 """
-import importlib
 import json
 import os
 import re
@@ -12,6 +11,7 @@ import sys
 import tempfile
 import unittest
 
+from sepp import jplace_merge
 from sepp.filemgr import get_data_path
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -36,12 +36,6 @@ REFERENCES = {
     'tiny-alpha13': 'jplace_merge/tiny-alpha13/expected.json',
     'tiny-alpha17': 'jplace_merge/tiny-alpha17/expected.json',
 }
-
-
-def jplace_merge():
-    """The module under test, imported per test so that the removal tests
-    run without it."""
-    return importlib.import_module('sepp.jplace_merge')
 
 
 def row(fields, **values):
@@ -122,7 +116,7 @@ class MergeCase(unittest.TestCase):
         output."""
         pairs = [(tree, self.write_jplace('subset%d.jplace' % i, data))
                  for i, (tree, data) in enumerate(subsets)]
-        jplace_merge().merge(main_tree, pairs, self.out)
+        jplace_merge.merge(main_tree, pairs, self.out)
         with open(self.out) as f:
             return json.load(f)
 
@@ -137,7 +131,7 @@ class TestReferences(MergeCase):
 
     def check(self, name, text=None):
         main_tree, pairs = parse_merge_input(text or reference_input(name))
-        jplace_merge().merge(main_tree, pairs, self.out)
+        jplace_merge.merge(main_tree, pairs, self.out)
         self.assertEqual(load_ordered(self.out),
                          load_ordered(get_data_path(REFERENCES[name])))
 
@@ -160,7 +154,7 @@ class TestReferences(MergeCase):
 
     def test_rows_on_one_line(self):
         main_tree, pairs = parse_merge_input(reference_input('tempmerge'))
-        jplace_merge().merge(main_tree, pairs, self.out)
+        jplace_merge.merge(main_tree, pairs, self.out)
         with open(self.out) as f:
             text = f.read()
         rows = sum(len(pl['p']) for pl in json.loads(text)['placements'])
@@ -315,7 +309,7 @@ class TestEmptyInput(MergeCase):
     def test_no_subsets(self):
         for main_tree in (MAIN, MAIN[:-1]):
             with self.subTest(main_tree=main_tree):
-                jplace_merge().merge(main_tree, [], self.out)
+                jplace_merge.merge(main_tree, [], self.out)
                 out = load_ordered(self.out)
                 self.assertEqual(out, [
                     ('tree', MAIN), ('placements', []),
@@ -334,9 +328,8 @@ class TestErrors(MergeCase):
                 JPLACE_TREE, [placement_on([4])]))),
             (subset_tree, self.write_jplace('bad.jplace', jplace(
                 tree, [placement_on(edges)])))]
-        module = jplace_merge()
-        with self.assertRaises(module.JplaceMergeError) as raised:
-            module.merge(MAIN, pairs, self.out)
+        with self.assertRaises(jplace_merge.JplaceMergeError) as raised:
+            jplace_merge.merge(MAIN, pairs, self.out)
         message = str(raised.exception)
         self.assertIn(pairs[1][1], message)
         rest = message.replace(pairs[1][1], '')
@@ -344,7 +337,7 @@ class TestErrors(MergeCase):
         self.assertRegex(rest, r'\b%d\b' % edge)
 
     def test_is_value_error(self):
-        self.assertTrue(issubclass(jplace_merge().JplaceMergeError,
+        self.assertTrue(issubclass(jplace_merge.JplaceMergeError,
                                    ValueError))
 
     def test_unmatched_edge(self):

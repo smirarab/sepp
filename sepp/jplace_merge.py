@@ -49,31 +49,35 @@ def merge(main_tree, subsets, out_path):
     tree = main_tree.replace("'", '')
     if not tree.endswith(';'):
         tree += ';'
+    with open(out_path, 'w') as out:
+        try:
+            _write_merged(out, tree, subsets)
+        except BaseException:
+            out.close()
+            os.remove(out_path)
+            raise
+
+
+def _write_merged(out, tree, subsets):
+    """Write the merged file, reading one jplace at a time."""
     lengths = {label: float(length)
                for length, label in _LENGTH_LABEL.findall(tree)}
-    out = open(out_path, 'w')
-    try:
-        out.write('{\n  "tree": %s,\n  "placements": [' % json.dumps(tree))
-        fields = None
-        first = True
-        for index, (subset_tree, path) in enumerate(subsets):
-            with open(path) as f:
-                jplace = json.load(f, parse_float=_jar_number)
-            _relabel(index, path, subset_tree, jplace, lengths)
-            for placement in jplace['placements']:
-                _write_placement(out, placement, first)
-                first = False
-            fields = jplace['fields']
-        out.write('\n  ],\n  "metadata": {\n    "invocation": %s\n  },\n'
-                  '  "version": 1' % json.dumps(INVOCATION))
-        if fields is not None:
-            out.write(',\n  "fields": %s' % json.dumps(fields))
-        out.write('\n}\n')
-        out.close()
-    except BaseException:
-        out.close()
-        os.remove(out_path)
-        raise
+    out.write('{\n  "tree": %s,\n  "placements": [' % json.dumps(tree))
+    fields = None
+    first = True
+    for index, (subset_tree, path) in enumerate(subsets):
+        with open(path) as f:
+            jplace = json.load(f, parse_float=_jar_number)
+        _relabel(index, path, subset_tree, jplace, lengths)
+        for placement in jplace['placements']:
+            _write_placement(out, placement, first)
+            first = False
+        fields = jplace['fields']
+    out.write('\n  ],\n  "metadata": {\n    "invocation": %s\n  },\n'
+              '  "version": 1' % json.dumps(INVOCATION))
+    if fields is not None:
+        out.write(',\n  "fields": %s' % json.dumps(fields))
+    out.write('\n}\n')
 
 
 def _relabel(index, path, subset_tree, jplace, lengths):
@@ -213,9 +217,8 @@ def _jar_number(text):
     for a non-zero number, the double is kept.
     """
     single = _parse_float32(text)
-    double = float(text)
-    if single is None or (single == 0 and double != 0):
-        return double
+    if single is None or (single == 0 and float(text) != 0):
+        return float(text)
     return _shortest_float32(single)
 
 
@@ -244,30 +247,58 @@ def _float32(value):
         return None
 
 
+def _float32_bits(value):
+    return struct.unpack('<I', struct.pack('<f', value))[0]
+
+
 def _next_float32(value, toward):
     """The float32 next to ``value`` in the direction of ``toward``."""
     if value == 0:
         smallest = struct.unpack('<f', struct.pack('<I', 1))[0]
         return smallest if toward > 0 else -smallest
-    bits = struct.unpack('<I', struct.pack('<f', value))[0]
     step = 1 if (toward > value) == (value > 0) else -1
-    return struct.unpack('<f', struct.pack('<I', bits + step))[0]
+    return struct.unpack('<f', struct.pack('<I',
+                                           _float32_bits(value) + step))[0]
 
 
 def _shortest_float32(single):
     """The shortest decimal that rounds to this float32, as a double. Among
     decimals of that length, the closest one, as Java's Float.toString
-    chooses (JDK 19 and later)."""
-    exact = Decimal(single)
-    for digits in range(1, 10):
-        nearest = Decimal('%.*e' % (digits - 1, single))
-        if _parse_float32(str(nearest)) == single:
-            return float(nearest)
-        step = Decimal(1).scaleb(nearest.adjusted() - digits + 1)
-        other = nearest + step if exact > nearest else nearest - step
-        if _parse_float32(str(other)) == single:
-            return float(other)
-    return single
+    chooses (JDK 19 and later).
+
+    If some decimal of n digits rounds to ``single``, so does one of n + 1
+    digits, so the shortest length can be found by bisection. Nine digits
+    always suffice.
+    """
+    shortest = None
+    low, high = 1, 9
+    while low <= high:
+        digits = (low + high) // 2
+        text = _closest_decimal(single, digits)
+        if text is None:
+            low = digits + 1
+        else:
+            shortest, high = text, digits - 1
+    return float(shortest)
+
+
+def _closest_decimal(single, digits):
+    """The decimal of ``digits`` significant digits closest to ``single``
+    that rounds to it, or None."""
+    nearest = '%.*e' % (digits - 1, single)
+    if _parse_float32(nearest) == single:
+        return nearest
+    # The values that round to ``single`` lie within half a float32 gap of
+    # it. Only at a power of two is the gap below narrower than the gap
+    # above, so that the decimal on the far side can round to it when the
+    # nearest doesn't.
+    if _float32_bits(single) & 0x7fffff:
+        return None
+    nearest = Decimal(nearest)
+    step = Decimal(1).scaleb(nearest.adjusted() - digits + 1)
+    other = nearest + step if Decimal(single) > nearest else nearest - step
+    other = str(other)
+    return other if _parse_float32(other) == single else None
 
 
 def _write_placement(out, placement, first):
