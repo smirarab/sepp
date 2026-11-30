@@ -264,7 +264,9 @@ def _next_float32(value, toward):
 def _shortest_float32(single):
     """The shortest decimal that rounds to this float32, as a double. Among
     decimals of that length, the closest one, as Java's Float.toString
-    chooses (JDK 19 and later).
+    chooses (JDK 19 and later). When one digit suffices, Java chooses the
+    closest of one or two digits instead, which matters only for deep
+    subnormals: 1.4e-45, not 1e-45.
 
     If some decimal of n digits rounds to ``single``, so does one of n + 1
     digits, so the shortest length can be found by bisection. Nine digits
@@ -279,6 +281,10 @@ def _shortest_float32(single):
             low = digits + 1
         else:
             shortest, high = text, digits - 1
+    if low == 1:
+        # Every one-digit decimal is also a two-digit one (d.0), so the
+        # closest two-digit decimal is the closest of both lengths.
+        shortest = _closest_decimal(single, 2)
     return float(shortest)
 
 
