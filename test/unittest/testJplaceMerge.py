@@ -304,6 +304,18 @@ class TestNumberRounding(MergeCase):
                 [2, -1000.5, 1e-50, 0.3, 1e39]],
             'nm': [['q1', 0.40177065], ['q2', 1]]}])
 
+    def test_subnormals(self):
+        """Where the shortest decimal has one digit, Float.toString also
+        considers two-digit decimals and writes the closest (JDK 19 and
+        later). That changes the output only for deep subnormals."""
+        placement = {
+            'p': [[4, -1000.5, 1e-45, 0.0625, 3e-45]],
+            'nm': [['q1', 2.9e-44], ['q2', -1e-45]]}
+        out = self.merge(MAIN, [(MAIN, jplace(JPLACE_TREE, [placement]))])
+        self.assertEqual(out['placements'], [{
+            'p': [[0, -1000.5, 1.4e-45, 0.0625, 2.8e-45]],
+            'nm': [['q1', 2.9e-44], ['q2', -1.4e-45]]}])
+
 
 class TestEmptyInput(MergeCase):
     def test_no_subsets(self):
