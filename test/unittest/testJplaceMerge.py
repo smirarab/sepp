@@ -208,7 +208,8 @@ class TestEdgeMapping(MergeCase):
 
     def test_two_child_root_in_subset_tree(self):
         # The subset tree's root has two children, so its edges [2] and [7]
-        # split AB|CDE alike. The first in postorder, [2], wins.
+        # split AB|CDE alike. This jplace tree is unrooted: its edge 2 is
+        # above AB, the clade below [2], and no edge of it is above CDE.
         main = ('((A:0.1[0],B:0.2[1]):0.3[2],(C:0.4[3],(D:0.5[4],'
                 'E:0.6[5]):0.7[6]):0.8[7]);')
         tree = ('((A:0.1{0},B:0.2{1}):0.3{2},C:0.4{3},(D:0.5{4},'
