@@ -439,6 +439,123 @@ class TestErrors(MergeCase):
         self.assertIn('JplaceMergeError', result.stderr)
         self.assertNotIn('IndexError', result.stderr)
 
+    def test_non_finite_constants(self):
+        # review finding 2.1: Python's json reads NaN and Infinity, and a
+        # number beyond a double's range becomes infinite
+        good = json.dumps(jplace(JPLACE_TREE, [placement_on([4])]))
+        for token in ('NaN', 'Infinity', '-Infinity', '-1e400'):
+            with self.subTest(token=token):
+                self.assert_bad_jplace(good.replace('-1000.5', token))
+
+    def test_malformed_structure(self):
+        # review findings 2.2, 2.3 and 2.4
+        def bad(**changes):
+            data = jplace(JPLACE_TREE, [placement_on([4])])
+            data.update(changes)
+            return json.dumps(data)
+        row = [4, -1000.5, 0.5, 0.0625, 0.125]
+        cases = {
+            'a number': '5',
+            'a string': json.dumps('tree placements fields'),
+            'deep nesting': '[' * 100000,
+            'edge label {x}': bad(tree=JPLACE_TREE.replace('{3}', '{x}')),
+            'root label {r}': bad(tree=JPLACE_TREE.replace('{7}', '{r}')),
+            'tree null': bad(tree=None),
+            'fields a string': bad(fields='edge_num distal_length'),
+            'placements an object': bad(placements={}),
+            'placement without p': bad(placements=[{'n': ['q1']}]),
+            'short row': bad(placements=[{'p': [[4]], 'n': ['q1']}]),
+            'edge number a list': bad(
+                placements=[{'p': [[[4]] + row[1:]], 'n': ['q1']}]),
+            'distal length null': bad(
+                placements=[{'p': [row[:3] + [None, 0.125]], 'n': ['q1']}]),
+        }
+        for case, text in cases.items():
+            with self.subTest(case=case):
+                self.assert_bad_jplace(text)
+
+    def test_label_not_plain_digits(self):
+        # review finding 2.12: int() reads 1_0 as 10 and +3 as 3
+        for label in ('1_0', '+3'):
+            with self.subTest(label=label):
+                tree = MAIN.replace('[0]', '[%s]' % label)
+                self.assert_bad_jplace(
+                    json.dumps(jplace(JPLACE_TREE, [placement_on([4])])),
+                    main_tree=tree, subset_tree=tree)
+
+    def test_jplace_leaves_differ(self):
+        # review finding 2.6: a jplace tree without E, then one with an
+        # extra leaf F
+        trees = ('((A:0.1{0},B:0.2{1}):0.3{2},C:0.4{3},D:0.5{4}){5};',
+                 '((E:0.6{0},D:0.5{1}):0.7{2},(B:0.2{3},A:0.1{4}):0.3{5},'
+                 '(C:0.4{6},F:0.1{7}):0.1{8}){9};')
+        for tree in trees:
+            with self.subTest(tree=tree):
+                self.assert_bad_jplace(
+                    json.dumps(jplace(tree, [placement_on([0])])))
+
+    def test_main_tree_length_not_a_number(self):
+        # review finding 2.8
+        for length in ('x', ''):
+            with self.subTest(length=length):
+                main = MAIN.replace('0.1[0]', '%s[0]' % length)
+                with self.assertRaises(
+                        jplace_merge.JplaceMergeError) as raised:
+                    self.merge(main, [(MAIN, jplace(
+                        JPLACE_TREE, [placement_on([3])]))])
+                self.assertIn('main tree', str(raised.exception))
+                self.assertFalse(os.path.exists(self.out))
+
+    def test_output_is_an_input(self):
+        # review finding 2.9: the input must survive
+        path = self.write_jplace('p.jplace', jplace(
+            JPLACE_TREE, [placement_on([4])]))
+        with open(path) as f:
+            before = f.read()
+        with self.assertRaises(jplace_merge.JplaceMergeError):
+            jplace_merge.merge(MAIN, [(MAIN, path)], path)
+        with open(path) as f:
+            self.assertEqual(f.read(), before)
+
+    def test_debug_entry_blank_main_tree(self):
+        # review finding 2.10
+        for text in ('\n', '  \n'):
+            with self.subTest(text=text):
+                result = subprocess.run(
+                    [sys.executable, '-m', 'sepp.jplace_merge',
+                     os.path.join(self.tmp, 'out.json')],
+                    input=text, capture_output=True, text=True,
+                    cwd=REPO_ROOT)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('JplaceMergeError', result.stderr)
+
+
+class TestEncoding(MergeCase):
+    def test_jplace_read_as_utf8(self):
+        """Review finding 2.7: a non-ASCII query name survives a
+        non-UTF-8 locale."""
+        env = dict(os.environ, PYTHONUTF8='0', LC_ALL='en_US.ISO8859-1',
+                   LANG='en_US.ISO8859-1')
+        probe = subprocess.run(
+            [sys.executable, '-c',
+             'import locale; print(locale.getpreferredencoding(False))'],
+            env=env, capture_output=True, text=True)
+        encoding = re.sub(r'[-_]', '', probe.stdout.strip()).upper()
+        if encoding not in ('ISO88591', 'LATIN1'):
+            self.skipTest('the locale en_US.ISO8859-1 is not available')
+        name = 'café'
+        path = os.path.join(self.tmp, 'u.jplace')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(jplace(JPLACE_TREE, [placement_on([4], name=name)]), f,
+                      ensure_ascii=False)
+        result = subprocess.run(
+            [sys.executable, '-m', 'sepp.jplace_merge', self.out],
+            input='%s\n%s\n%s\n\n' % (MAIN, MAIN, path), env=env,
+            capture_output=True, text=True, cwd=REPO_ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(self.out, encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['placements'][0]['n'], [name])
+
     def test_unused_bad_edges_are_fine(self):
         # the subset tree's AB edge has no label, but no row is on it
         subset = ('((A:0.1[0],B:0.2[1]),C:0.4[3],(D:0.5[4],E:0.6[5])'
