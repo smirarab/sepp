@@ -67,7 +67,11 @@ def _write_merged(out, tree, subsets):
     first = True
     for index, (subset_tree, path) in enumerate(subsets):
         with open(path) as f:
-            jplace = json.load(f, parse_float=_jar_number)
+            try:
+                jplace = json.load(f, parse_float=_jar_number)
+            except ValueError as e:
+                raise JplaceMergeError('subset %d (%s): not valid JSON: %s'
+                                       % (index, path, e)) from None
         _relabel(index, path, subset_tree, jplace, lengths)
         for placement in jplace['placements']:
             _write_placement(out, placement, first)
@@ -85,6 +89,10 @@ def _relabel(index, path, subset_tree, jplace, lengths):
     def error(message):
         return JplaceMergeError('subset %d (%s): %s' % (index, path, message))
 
+    missing = [key for key in ('tree', 'placements', 'fields')
+               if key not in jplace]
+    if missing:
+        raise error('the jplace has no %s' % ', '.join(missing))
     fields = jplace['fields']
     if 'edge_num' not in fields or 'distal_length' not in fields:
         raise error('fields %s lack edge_num or distal_length' % fields)
@@ -109,7 +117,11 @@ def _relabel(index, path, subset_tree, jplace, lengths):
             if label not in lengths:
                 raise error('jplace edge %s maps to label %s, which has no '
                             'length in the full tree' % (edge, label))
-            row[edge_col] = int(label)
+            try:
+                row[edge_col] = int(label)
+            except ValueError:
+                raise error('jplace edge %s maps to label %s, which is not '
+                            'an edge number' % (edge, label)) from None
             length = lengths[label]
             if row[distal_col] > length:
                 row[distal_col] = 0.99 * length
@@ -117,22 +129,33 @@ def _relabel(index, path, subset_tree, jplace, lengths):
 
 def _edge_labels(subset_tree, jplace_tree):
     """Map each jplace edge number to the label of the subset tree edge
-    with the same split.
+    above the same clade, or failing that, with the same split.
 
-    Trees may be rooted differently, so a leaf set and its complement are
-    the same split. When two subset edges share a split (a root with two
-    children), the first in postorder wins. Returns the map and the jplace
-    root's number. A value is the label's text, None for an edge without a
-    label, or _UNMATCHED.
+    pplacer keeps the subset tree's rooting, so the clade below an edge
+    identifies it, even at a root with two children, whose two edges share
+    one split. A jplace tree rooted elsewhere has clades the subset tree
+    lacks; then a leaf set and its complement are the same split, and when
+    two subset edges share it, the first in postorder wins. Returns the map
+    and the jplace root's number. A value is the label's text, None for an
+    edge without a label, or _UNMATCHED.
     """
     bits = {}
     subset_edges, _, full = _edges(subset_tree, bits)
+    by_clade = {}
     by_split = {}
     for label, mask in subset_edges:
+        by_clade.setdefault(mask, label)
         by_split.setdefault(min(mask, full ^ mask), label)
     jplace_edges, root_label, _ = _edges(jplace_tree, bits)
-    labels = {int(number): by_split.get(min(mask, full ^ mask), _UNMATCHED)
-              for number, mask in jplace_edges if number is not None}
+    labels = {}
+    for number, mask in jplace_edges:
+        if number is None:
+            continue
+        if mask in by_clade:
+            labels[int(number)] = by_clade[mask]
+        else:
+            labels[int(number)] = by_split.get(min(mask, full ^ mask),
+                                               _UNMATCHED)
     root_edge = None if root_label is None else int(root_label)
     return labels, root_edge
 
@@ -324,6 +347,8 @@ def _read_input(stream):
     """The jar's input format: the main tree, and (subset tree, jplace path)
     pairs up to an empty line or the end."""
     lines = [line.rstrip('\r\n') for line in stream]
+    if not lines:
+        raise JplaceMergeError('the input is empty: there is no main tree')
     subsets = []
     i = 1
     while i < len(lines) and lines[i]:
