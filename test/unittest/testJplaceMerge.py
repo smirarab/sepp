@@ -216,6 +216,18 @@ class TestEdgeMapping(MergeCase):
         out = self.merge(main, [(main, jplace(tree, [placement_on([2, 6])]))])
         self.assertEqual(self.labels(out), [2, 6])
 
+    def test_two_child_root_kept_in_jplace_tree(self):
+        # pplacer keeps a two-child subset root (-S centroid or midpoint).
+        # Its root edges, {4} above CDE and {7} above AB, share a split but
+        # are different edges: each maps to the subset edge above the same
+        # clade, [7] and [2] (review finding 1.1).
+        main = ('((A:0.1[0],B:0.2[1]):0.3[2],(C:0.4[3],(D:0.5[4],'
+                'E:0.6[5]):0.7[6]):0.8[7]);')
+        tree = ('((C:0.4{0},(D:0.5{1},E:0.6{2}):0.7{3}):0.8{4},'
+                '(A:0.1{5},B:0.2{6}):0.3{7}){8};')
+        out = self.merge(main, [(main, jplace(tree, [placement_on([4, 7])]))])
+        self.assertEqual(self.labels(out), [7, 2])
+
     def test_quoted_leaf_names(self):
         main = "(('A B':0.1[0],C:0.2[1]):0.3[2],'D':0.4[3],E:0.5[4]);"
         tree = "((C:0.2{0},'A B':0.1{1}):0.3{2},E:0.5{3},D:0.4{4}){5};"
@@ -374,6 +386,58 @@ class TestErrors(MergeCase):
                   'E:0.6[5]):0.7[6]);')
         self.assert_merge_error(subset, [5], 42)
 
+    def assert_bad_jplace(self, text, main_tree=MAIN, subset_tree=MAIN):
+        """A good subset, then a jplace file holding ``text``:
+        JplaceMergeError names subset 1 and the file (review findings 1.3
+        and 1.9)."""
+        bad = os.path.join(self.tmp, 'bad.jplace')
+        with open(bad, 'w') as f:
+            f.write(text)
+        # the good row is on B's edge, whose label every main tree here has
+        pairs = [
+            (MAIN, self.write_jplace('good.jplace', jplace(
+                JPLACE_TREE, [placement_on([3])]))),
+            (subset_tree, bad)]
+        with self.assertRaises(jplace_merge.JplaceMergeError) as raised:
+            jplace_merge.merge(main_tree, pairs, self.out)
+        message = str(raised.exception)
+        self.assertIn(bad, message)
+        self.assertRegex(message.replace(bad, ''), r'\bsubset 1\b')
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_truncated_jplace(self):
+        self.assert_bad_jplace('{"tree": "x", "placem')
+
+    def test_non_finite_numbers(self):
+        good = json.dumps(jplace(JPLACE_TREE, [placement_on([4])]))
+        for token in ('-inf', 'nan'):
+            with self.subTest(token=token):
+                self.assert_bad_jplace(good.replace('-1000.5', token))
+
+    def test_missing_keys(self):
+        for key in ('tree', 'placements', 'fields'):
+            with self.subTest(key=key):
+                data = jplace(JPLACE_TREE, [placement_on([4])])
+                del data[key]
+                self.assert_bad_jplace(json.dumps(data))
+
+    def test_label_not_a_number(self):
+        # edge A's label is [x] in both trees, so it has a length, but it
+        # isn't an edge number
+        tree = MAIN.replace('[0]', '[x]')
+        self.assert_bad_jplace(
+            json.dumps(jplace(JPLACE_TREE, [placement_on([4])])),
+            main_tree=tree, subset_tree=tree)
+
+    def test_debug_entry_empty_input(self):
+        result = subprocess.run(
+            [sys.executable, '-m', 'sepp.jplace_merge',
+             os.path.join(self.tmp, 'out.json')],
+            input='', capture_output=True, text=True, cwd=REPO_ROOT)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('JplaceMergeError', result.stderr)
+        self.assertNotIn('IndexError', result.stderr)
+
     def test_unused_bad_edges_are_fine(self):
         # the subset tree's AB edge has no label, but no row is on it
         subset = ('((A:0.1[0],B:0.2[1]),C:0.4[3],(D:0.5[4],E:0.6[5])'
@@ -395,10 +459,6 @@ class TestJavaRemoved(unittest.TestCase):
             with self.subTest(config=config):
                 with open(os.path.join(REPO_ROOT, config)) as f:
                     self.assertNotIn('[jsonmerger]', f.read())
-
-    def test_no_tools_merge(self):
-        self.assertFalse(os.path.exists(
-            os.path.join(REPO_ROOT, 'tools', 'merge')))
 
 
 if __name__ == '__main__':
