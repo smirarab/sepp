@@ -11,6 +11,7 @@ format on stdin: the full tree on the first line, then a subset tree and its
 jplace path on each following pair of lines, then an empty line.
 """
 import json
+import math
 import os
 import re
 import struct
@@ -47,29 +48,49 @@ def merge(main_tree, subsets, out_path):
     rounded as the jar rounded them (``_jar_number``).
     """
     tree = main_tree.replace("'", '')
+    if not tree.strip(' \t;'):
+        raise JplaceMergeError('the main tree is empty')
     if not tree.endswith(';'):
         tree += ';'
+    lengths = _lengths(tree)
+    for index, (_, path) in enumerate(subsets):
+        if (os.path.exists(out_path) and os.path.exists(path)
+                and os.path.samefile(path, out_path)):
+            raise JplaceMergeError('subset %d (%s): the output path is this '
+                                   'jplace file' % (index, path))
     with open(out_path, 'w') as out:
         try:
-            _write_merged(out, tree, subsets)
+            _write_merged(out, tree, lengths, subsets)
         except BaseException:
             out.close()
             os.remove(out_path)
             raise
 
 
-def _write_merged(out, tree, subsets):
+def _lengths(tree):
+    """The full tree's edge lengths, by label."""
+    lengths = {}
+    for length, label in _LENGTH_LABEL.findall(tree):
+        try:
+            lengths[label] = float(length)
+        except ValueError:
+            raise JplaceMergeError(
+                'main tree: edge [%s] has length %r, which is not a number'
+                % (label, length)) from None
+    return lengths
+
+
+def _write_merged(out, tree, lengths, subsets):
     """Write the merged file, reading one jplace at a time."""
-    lengths = {label: float(length)
-               for length, label in _LENGTH_LABEL.findall(tree)}
     out.write('{\n  "tree": %s,\n  "placements": [' % json.dumps(tree))
     fields = None
     first = True
     for index, (subset_tree, path) in enumerate(subsets):
-        with open(path) as f:
+        with open(path, encoding='utf-8') as f:
             try:
-                jplace = json.load(f, parse_float=_jar_number)
-            except ValueError as e:
+                jplace = json.load(f, parse_float=_jar_number,
+                                   parse_constant=_reject_constant)
+            except (ValueError, RecursionError) as e:
                 raise JplaceMergeError('subset %d (%s): not valid JSON: %s'
                                        % (index, path, e)) from None
         _relabel(index, path, subset_tree, jplace, lengths)
@@ -89,19 +110,43 @@ def _relabel(index, path, subset_tree, jplace, lengths):
     def error(message):
         return JplaceMergeError('subset %d (%s): %s' % (index, path, message))
 
+    if not isinstance(jplace, dict):
+        raise error('the jplace is not a JSON object')
     missing = [key for key in ('tree', 'placements', 'fields')
                if key not in jplace]
     if missing:
         raise error('the jplace has no %s' % ', '.join(missing))
-    fields = jplace['fields']
+    tree, placements, fields = (jplace['tree'], jplace['placements'],
+                                jplace['fields'])
+    if not isinstance(tree, str):
+        raise error('its tree is not a string')
+    if not isinstance(placements, list):
+        raise error('its placements are not a list')
+    if not isinstance(fields, list):
+        raise error('its fields are not a list')
     if 'edge_num' not in fields or 'distal_length' not in fields:
         raise error('fields %s lack edge_num or distal_length' % fields)
     edge_col = fields.index('edge_num')
     distal_col = fields.index('distal_length')
-    labels, root_edge = _edge_labels(subset_tree, jplace['tree'])
-    for placement in jplace['placements']:
-        for row in placement['p']:
+    try:
+        labels, root_edge = _edge_labels(subset_tree, tree)
+    except ValueError as e:
+        raise error(str(e)) from None
+    for placement in placements:
+        rows = placement.get('p') if isinstance(placement, dict) else None
+        if not isinstance(rows, list):
+            raise error('a placement has no list of rows, "p"')
+        for row in rows:
+            if (not isinstance(row, list)
+                    or len(row) <= max(edge_col, distal_col)):
+                raise error('a row is not a list of the fields %s: %s'
+                            % (fields, json.dumps(row)))
             edge = row[edge_col]
+            if not _is_number(edge):
+                raise error('a row has edge number %s' % json.dumps(edge))
+            if not _is_number(row[distal_col]):
+                raise error('a row has distal length %s'
+                            % json.dumps(row[distal_col]))
             if edge not in labels:
                 if edge == root_edge:
                     raise error("a placement is on jplace edge %s, the "
@@ -117,14 +162,35 @@ def _relabel(index, path, subset_tree, jplace, lengths):
             if label not in lengths:
                 raise error('jplace edge %s maps to label %s, which has no '
                             'length in the full tree' % (edge, label))
-            try:
-                row[edge_col] = int(label)
-            except ValueError:
+            if not _is_edge_number(label):
                 raise error('jplace edge %s maps to label %s, which is not '
-                            'an edge number' % (edge, label)) from None
+                            'an edge number' % (edge, label))
+            row[edge_col] = int(label)
             length = lengths[label]
             if row[distal_col] > length:
                 row[distal_col] = 0.99 * length
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_edge_number(text):
+    """True for plain ASCII digits; int() also takes '+3', ' 7' and '1_0'."""
+    return text.isascii() and text.isdigit()
+
+
+def _edge_number(text):
+    """A jplace tree's edge label as an int."""
+    if not _is_edge_number(text):
+        raise ValueError("the jplace tree's edge label {%s} is not an edge "
+                         "number" % text)
+    return int(text)
+
+
+def _reject_constant(name):
+    """json.load's hook for NaN, Infinity and -Infinity."""
+    raise ValueError('%s is not a finite number' % name)
 
 
 def _edge_labels(subset_tree, jplace_tree):
@@ -146,17 +212,20 @@ def _edge_labels(subset_tree, jplace_tree):
     for label, mask in subset_edges:
         by_clade.setdefault(mask, label)
         by_split.setdefault(min(mask, full ^ mask), label)
-    jplace_edges, root_label, _ = _edges(jplace_tree, bits)
+    jplace_edges, root_label, jplace_full = _edges(jplace_tree, bits)
+    if jplace_full != full:
+        raise ValueError("the jplace tree's leaves differ from the subset "
+                         "tree's")
     labels = {}
     for number, mask in jplace_edges:
         if number is None:
             continue
         if mask in by_clade:
-            labels[int(number)] = by_clade[mask]
+            labels[_edge_number(number)] = by_clade[mask]
         else:
-            labels[int(number)] = by_split.get(min(mask, full ^ mask),
-                                               _UNMATCHED)
-    root_edge = None if root_label is None else int(root_label)
+            labels[_edge_number(number)] = by_split.get(
+                min(mask, full ^ mask), _UNMATCHED)
+    root_edge = None if root_label is None else _edge_number(root_label)
     return labels, root_edge
 
 
@@ -239,6 +308,8 @@ def _jar_number(text):
     identifies that float32. Where float32 overflows, or underflows to zero
     for a non-zero number, the double is kept.
     """
+    if math.isinf(float(text)):
+        raise ValueError('%s is beyond the range of a double' % text)
     single = _parse_float32(text)
     if single is None or (single == 0 and float(text) != 0):
         return float(text)
