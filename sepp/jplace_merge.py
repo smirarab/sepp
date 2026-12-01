@@ -4,7 +4,11 @@ Merge pplacer's jplace files into SEPP's placement output.
 SEPP places fragments on each placement subset's tree with pplacer, which
 writes one jplace file per subset. ``merge`` maps each placement's edge onto
 the full tree's edge numbers and writes a single file. It replaces
-tools/merge/seppJsonMerger.jar, and keeps that jar's output.
+tools/merge/seppJsonMerger.jar, and its output equals that jar's, with two
+exceptions. At a subset root with two children (``-S centroid`` or
+``-S midpoint``), the jar chose between the root's two edges by hash order,
+where this maps each to its own edge. Malformed input, which the jar crashed
+on or wrote through, raises JplaceMergeError.
 
 For debugging, ``python -m sepp.jplace_merge <out>`` reads the jar's input
 format on stdin: the full tree on the first line, then a subset tree and its
@@ -30,7 +34,9 @@ _UNMATCHED = object()
 
 
 class JplaceMergeError(ValueError):
-    """A placement can't be mapped onto the full tree."""
+    """The input can't be merged: it is malformed, or a placement can't be
+    mapped onto the full tree. The message names the subset and jplace
+    path, the main tree, or the input."""
 
 
 def merge(main_tree, subsets, out_path):
@@ -42,10 +48,12 @@ def merge(main_tree, subsets, out_path):
     subsets: (subset tree, jplace path) pairs. Each subset tree is labelled
         with the full tree's edge numbers.
 
-    Each row's edge number becomes the label of the subset tree edge with
-    the same split. A distal length longer than that edge's length in the
-    full tree becomes 0.99 times that length. Numbers in placements are
-    rounded as the jar rounded them (``_jar_number``).
+    Each row's edge number becomes the label of the subset tree edge above
+    the same clade, or failing that, with the same split (``_edge_labels``).
+    A distal length longer than that edge's length in the full tree becomes
+    0.99 times that length. Numbers in placements are rounded as the jar
+    rounded them (``_jar_number``). Malformed input raises
+    JplaceMergeError, and leaves no output file.
     """
     tree = main_tree.replace("'", '')
     if not tree.strip(' \t;'):
@@ -201,9 +209,14 @@ def _edge_labels(subset_tree, jplace_tree):
     identifies it, even at a root with two children, whose two edges share
     one split. A jplace tree rooted elsewhere has clades the subset tree
     lacks; then a leaf set and its complement are the same split, and when
-    two subset edges share it, the first in postorder wins. Returns the map
+    two subset edges share it, the first in postorder wins. A row matched
+    through its complement keeps its distal length as pplacer gave it,
+    measured from the other end of the edge, as the jar did; since pplacer
+    keeps the rooting, real runs don't need this fallback. Returns the map
     and the jplace root's number. A value is the label's text, None for an
-    edge without a label, or _UNMATCHED.
+    edge without a label, or _UNMATCHED. Raises ValueError for a jplace
+    tree whose leaves differ from the subset tree's, or whose edge labels
+    aren't edge numbers.
     """
     bits = {}
     subset_edges, _, full = _edges(subset_tree, bits)
