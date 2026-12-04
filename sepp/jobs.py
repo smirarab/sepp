@@ -591,38 +591,6 @@ class PplacerJob(ExternalSeppJob):
         return self.out_file
 
 
-class MergeJsonJob(ExternalSeppJob):
-    def __init__(self, **kwargs):
-        self.job_type = 'jsonmerger'
-        ExternalSeppJob.__init__(self, self.job_type, **kwargs)
-        self.input_string = None
-        self.out_file = None
-
-    def setup(self, in_string, output_file, **kwargs):
-        self.stdindata = in_string
-        self.out_file = output_file
-        self._kwargs = kwargs
-
-    def get_invocation(self):
-        invoc = ["java", "-jar", self.path,
-                 "-", "-", self.out_file]
-        return invoc
-
-    def characterize_input(self):
-        return "input:pipe output:%s" % self.out_file
-
-    def read_results(self):
-        """
-        Since the output file can be huge, we don't want to read it here,
-        because it will need to get pickled and unpickled. Instead, we just
-        send back the file name, and will let the caller figure out what to do
-        with it.
-        """
-        assert os.path.exists(self.out_file)
-        assert os.stat(self.out_file)[stat.ST_SIZE] != 0
-        return self.out_file
-
-
 class MafftAlignJob(ExternalSeppJob):
     """
     The Job class that generates a Mafft alignment

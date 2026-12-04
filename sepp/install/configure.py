@@ -112,8 +112,6 @@ class ConfigSepp(Command):
         self.copy_tool_to_lib("hmmalign")
         self.copy_tool_to_lib("hmmsearch")
         self.copy_tool_to_lib("hmmbuild")
-        # TODO: should we compile and build merge.jar?
-        self.copy_tool_to_lib("seppJsonMerger.jar", where="merge", bits=False)
 
 
 class ConfigUPP(ConfigSepp):

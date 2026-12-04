@@ -1,3 +1,8 @@
+* Version 4.6.0:
+     * Replace tools/merge/seppJsonMerger.jar with the Python module sepp/jplace_merge.py. SEPP no longer needs Java (UPP still does when PASTA builds a backbone).
+     * The [jsonmerger] config section is gone; configs that still have it keep working.
+     * Output equals the old jar's, except that subset roots with two children (-S centroid, -S midpoint) now map edges by clade, and malformed jplace input raises an error.
+     * TIPP 1.x (TeraTrees/TIPP) needs SEPP 4.5.x; TIPP3 doesn't depend on SEPP.
 * Version 4.5.6:
      * Migrate the code base from python 3.10 (current) to more recent 3.13 
           * replace the deprecated setup.py mechanism with a more recent pyproject.toml based mechanism. The configuration of SEPP and UPP therefore has to be slightly different, i.e. first install the python package, then run the config_sepp / config_upp script with or without the -c flag.
