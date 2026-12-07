@@ -36,17 +36,7 @@ _LOG = get_logger(__name__)
 
 
 def open_with_intermediates(filepath, mode):
-    """Opens a `filepath` in the `mode`, but will create intermediate
-       directories if they are absent."""
-    d = os.path.dirname(filepath)
-    if d:
-        if not os.path.exists(d):
-            os.makedirs(d)
-        elif not os.path.isdir(d):
-            raise IOError(
-                ('The file "%s" cannot be created because "%s" exists but is '
-                 'not a directory') % (filepath, d))
-    return open(filepath, mode)
+    raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
 
 
 def get_temp_file(prefix, relative_path, suffix=""):
