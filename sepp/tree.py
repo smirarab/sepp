@@ -1,7 +1,9 @@
-# Header removed for the clean-room rewrite; the new license header goes here.
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2012-2026, Siavash Mirarab, Nam Nguyen, Tandy Warnow,
+# and the SEPP contributors
 
 from dendropy import Tree, Taxon, treecalc
-from dendropy import DataSet as Dataset
+from dendropy.datamodel import treemodel
 from sepp import get_logger, sort_by_value
 from sepp.alignment import get_pdistance
 from sepp.decompose_tree import decompose_by_diameter
@@ -23,7 +25,16 @@ _LOG = get_logger(__name__)
 class PhylogeneticTree(object):
     """Data structure to store phylogenetic tree, wrapping dendropy.Tree."""
     def __init__(self, dendropy_tree, map_internal_node_names=True):
-        raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+        assert isinstance(dendropy_tree, Tree)
+        self._tree = dendropy_tree
+        self.n_leaves = self.count_leaves()
+        root_edge = dendropy_tree.seed_node.edge
+        root_edge.tail_node = None
+        root_edge.length = None
+        self._namemap = None
+        self._revscript = None
+        if map_internal_node_names:
+            self.map_seq_names()
 
     def map_seq_names(self):
         i = 1
@@ -97,11 +108,17 @@ for l2 in sys.stdin.readlines():
     den_tree = property(get_tree)
 
     def count_leaves(self):
-        raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
-
+        return len(self._tree.leaf_nodes())
 
     def calc_splits(self):
-        raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+        for edge in self._tree.postorder_edge_iter():
+            head = edge.head_node
+            if head.is_leaf():
+                edge._leaf_count = 1
+            else:
+                edge._leaf_count = sum(
+                    child.edge._leaf_count for child in head.child_node_iter()
+                )
 
     def get_clade_edge(self, minSize):
         root = self._tree.seed_node
@@ -116,14 +133,57 @@ for l2 in sys.stdin.readlines():
         return clade_edge
 
     def get_centroid_edge(self, minSize):
-        raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+        root = self._tree.seed_node
+        root_edge = root.edge
+        children = root.child_nodes()
+        if children and not hasattr(children[0].edge, '_leaf_count'):
+            self.calc_splits()
+        total = root_edge._leaf_count
+        if total <= minSize:
+            return None
+
+        half = total / 2
+        best_edge = None
+        best_score = total
+        for edge in self._tree.postorder_edge_iter():
+            if edge is root_edge:
+                continue
+            below = edge._leaf_count
+            if below < minSize or self.n_leaves - below < minSize:
+                continue
+            score = abs(half - below)
+            if score < best_score:
+                best_edge = edge
+                best_score = score
+        return best_edge
 
     def get_longest_edge(self, minSize):
-        raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
-
+        root_edge = self._tree.seed_node.edge
+        best_edge = None
+        best_length = -1.0
+        for edge in self._tree.postorder_edge_iter():
+            length = edge.length
+            if edge is root_edge or length is None:
+                continue
+            if minSize is not None:
+                below = sum(1 for _ in edge.head_node.leaf_iter())
+                if below < minSize or self.n_leaves - below < minSize:
+                    continue
+            if length > best_length:
+                best_edge = edge
+                best_length = length
+        assert best_edge is not None
+        return best_edge
 
     def get_breaking_edge(self, option, minSize):
-        raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+        strategy = option.lower()
+        if strategy == 'centroid':
+            return self.get_centroid_edge(minSize)
+        if strategy == 'longest':
+            return self.get_longest_edge(minSize)
+        if strategy == 'clade':
+            return self.get_clade_edge(minSize)
+        raise ValueError(f'Unknown breaking strategy {option!r}')
 
     def bipartition_by_root(self):
         if (self.n_leaves == 1):
@@ -140,10 +200,41 @@ for l2 in sys.stdin.readlines():
         return t1, t2, root
 
     def bipartition_by_edge(self, e):
-        raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+        head, parent = e.head_node, e.tail_node
+        assert head is not None and parent is not None
+        assert head.parent_node is parent
+        is_valid_tree(self._tree)
+
+        grandparent = parent.parent_node
+        has_cache = hasattr(e, '_leaf_count')
+        parent.remove_child(head, suppress_unifurcations=True)
+        head.edge.length = None
+        head.parent_node = None
+        convert_to_root_polytomy = getattr(
+            head, '_convert_node_to_root_polytomy', None
+        )
+        if convert_to_root_polytomy is None:
+            treemodel._convert_node_to_root_polytomy(head)
+        else:
+            convert_to_root_polytomy()
+        below = PhylogeneticTree(Tree(seed_node=head))
+
+        # Walk from the nearest surviving ancestor to update cached counts.
+        remainder_root = parent
+        if grandparent is not None and parent.parent_node is not grandparent:
+            remainder_root = grandparent
+        for ancestor in remainder_root.ancestor_iter(inclusive=True):
+            if has_cache:
+                ancestor.edge._leaf_count -= below.n_leaves
+            remainder_root = ancestor
+        remainder = PhylogeneticTree(Tree(seed_node=remainder_root))
+
+        is_valid_tree(below.den_tree)
+        is_valid_tree(remainder.den_tree)
+        return below, remainder
 
     def leaf_node_names(self):
-        raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+        return [leaf.taxon.label for leaf in self._tree.leaf_nodes()]
 
     def compose_newick(self, labels=False):
         if not labels:
@@ -162,7 +253,6 @@ for l2 in sys.stdin.readlines():
         tree_handle.write(self.compose_newick())
         tree_handle.write("")
         tree_handle.close()
-
 
     def get_subtree(self, taxa):
         if len(taxa) == 0:
@@ -272,9 +362,9 @@ for l2 in sys.stdin.readlines():
         return [node[0] for node in incircle]
 
 
-
-
-
-
 def is_valid_tree(t):
-    raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+    if not t.is_rooted:
+        children = t.seed_node.child_nodes()
+        if 0 < len(children) <= 2:
+            assert children[0].is_leaf()
+    return True

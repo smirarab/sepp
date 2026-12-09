@@ -19,6 +19,8 @@
 from operator import itemgetter
 import logging
 import os
+from threading import Lock
+from traceback import format_exc
 
 
 __all__ = ['algorithm', 'alignment', 'backtranslate',
@@ -47,10 +49,26 @@ def get_logging_level():
 
 
 __set_loggers = set()
+_logger_lock = Lock()
 
 
 def get_logger(name='sepp'):
-    raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+    logger = logging.getLogger(name)
+    with _logger_lock:
+        if name in __set_loggers:
+            return logger
+        level = get_logging_level()
+        handler = logging.StreamHandler()
+        handler.setLevel(level)
+        handler.setFormatter(logging.Formatter(
+            '%(asctime)s %(filename)s:%(lineno)d '
+            '%(levelname)8s %(message)s',
+            datefmt='%H:%M:%S',
+        ))
+        logger.setLevel(level)
+        logger.addHandler(handler)
+        __set_loggers.add(name)
+    return logger
 
 
 def reset_loggers():
@@ -68,7 +86,7 @@ def reset_loggers():
 
 
 def log_exception(logger):
-    raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+    logger.debug(format_exc())
 
 
 os.sys.setrecursionlimit(1000000)

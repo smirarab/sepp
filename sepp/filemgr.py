@@ -36,7 +36,17 @@ _LOG = get_logger(__name__)
 
 
 def open_with_intermediates(filepath, mode):
-    raise NotImplementedError('clean-room rewrite pending (see FINDINGS-sepp-bsd-relicensing SPEC)')
+    directory = os.path.dirname(filepath)
+    if directory:
+        try:
+            os.makedirs(directory, exist_ok=True)
+        except FileExistsError:
+            if os.path.exists(directory) and not os.path.isdir(directory):
+                raise OSError(
+                    f'Cannot open {filepath}: {directory} is not a directory'
+                ) from None
+            raise
+    return open(filepath, mode)
 
 
 def get_temp_file(prefix, relative_path, suffix=""):
