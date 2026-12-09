@@ -52,6 +52,16 @@ __set_loggers = set()
 _logger_lock = Lock()
 
 
+def _reset_logger_lock_after_fork():
+    global _logger_lock
+    # The thread that held the parent's lock may be absent in the child.
+    _logger_lock = Lock()
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_reset_logger_lock_after_fork)
+
+
 def get_logger(name='sepp'):
     logger = logging.getLogger(name)
     with _logger_lock:

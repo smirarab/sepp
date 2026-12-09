@@ -1,6 +1,7 @@
 """Check SPEC-3 behavior against the bundled clean-room reference outputs."""
 
 import builtins
+import errno
 import gzip
 import hashlib
 import io
@@ -255,6 +256,26 @@ def test_open_with_intermediates(case, tmp_path, monkeypatch):
     assert path.exists() is record["file_exists_after"]
 
 
+def test_non_directory_parent_is_reported_when_mkdir_is_denied(
+    tmp_path, monkeypatch,
+):
+    from sepp.filemgr import open_with_intermediates
+
+    parent = tmp_path / "parent"
+    parent.touch()
+    path = parent / "out"
+
+    def deny_mkdir(directory, **kwargs):
+        raise PermissionError(errno.EPERM, "mkdir denied", directory)
+
+    monkeypatch.setattr(os, "makedirs", deny_mkdir)
+    with pytest.raises(OSError) as error:
+        open_with_intermediates(path, "w")
+    message = str(error.value)
+    assert str(path) in message
+    assert str(parent) in message.replace(str(path), "")
+
+
 LOGGER_PROBE = """\
 import contextlib
 import io
@@ -309,6 +330,10 @@ def run_probe(tmp_path, filename, source, debug):
     path = tmp_path / filename
     path.write_text(source, encoding="utf-8")
     env = os.environ.copy()
+    import_paths = [str(REPO_ROOT)]
+    if env.get("PYTHONPATH"):
+        import_paths.append(env["PYTHONPATH"])
+    env["PYTHONPATH"] = os.pathsep.join(import_paths)
     if debug is None:
         env.pop("SEPP_DEBUG", None)
     else:
@@ -320,6 +345,68 @@ def run_probe(tmp_path, filename, source, debug):
     if result.returncode:
         pytest.fail(result.stderr, pytrace=False)
     return json.loads(result.stdout), result.stderr.splitlines()
+
+
+def test_logger_probe_imports_checkout_without_site(tmp_path, monkeypatch):
+    run = subprocess.run
+
+    def run_without_site(command, **kwargs):
+        executable, *args = command
+        return run([executable, "-S", *args], **kwargs)
+
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    monkeypatch.setattr(subprocess, "run", run_without_site)
+    source = "import json\nimport sepp\nprint(json.dumps(sepp.__file__))\n"
+    module_path, _ = run_probe(tmp_path, "import_probe.py", source, debug=None)
+    assert Path(module_path).resolve() == REPO_ROOT / "sepp" / "__init__.py"
+
+
+FORK_LOGGER_PROBE = """\
+import json
+import os
+import signal
+from threading import Event, Thread
+
+import sepp
+
+entered = Event()
+release = Event()
+get_level = sepp.get_logging_level
+
+
+def pause_configuration():
+    entered.set()
+    if not release.wait(5):
+        raise RuntimeError("parent did not release logger setup")
+    return get_level()
+
+
+sepp.get_logging_level = pause_configuration
+worker = Thread(target=sepp.get_logger, args=("review.parent",), daemon=True)
+worker.start()
+try:
+    if not entered.wait(5):
+        raise RuntimeError("logger configuration did not start")
+    pid = os.fork()
+    if pid == 0:
+        signal.alarm(2)
+        sepp.get_logging_level = get_level
+        sepp.get_logger("review.child")
+        os._exit(0)
+finally:
+    release.set()
+
+worker.join()
+_, status = os.waitpid(pid, 0)
+print(json.dumps(os.waitstatus_to_exitcode(status)))
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+def test_get_logger_after_fork(tmp_path):
+    exit_code, _ = run_probe(tmp_path, "fork_probe.py", FORK_LOGGER_PROBE,
+                             debug=None)
+    assert exit_code == 0
 
 
 @pytest.mark.parametrize("case", [

@@ -37,15 +37,18 @@ _LOG = get_logger(__name__)
 
 def open_with_intermediates(filepath, mode):
     directory = os.path.dirname(filepath)
-    if directory:
-        try:
-            os.makedirs(directory, exist_ok=True)
-        except FileExistsError:
-            if os.path.exists(directory) and not os.path.isdir(directory):
-                raise OSError(
-                    f'Cannot open {filepath}: {directory} is not a directory'
-                ) from None
-            raise
+    if directory and not os.path.isdir(directory):
+        if not os.path.exists(directory):
+            try:
+                os.makedirs(directory, exist_ok=True)
+            except OSError:
+                # Another caller may have created the directory or a file.
+                if not os.path.exists(directory):
+                    raise
+        if not os.path.isdir(directory):
+            raise OSError(
+                f'Cannot open {filepath}: {directory} is not a directory'
+            )
     return open(filepath, mode)
 
 
