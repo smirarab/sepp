@@ -2,9 +2,7 @@
 # -*- coding: utf-8 -*-
 ###########################################################################
 #    Copyright 2012 Siavash Mirarab, Nam Nguyen, and Tandy Warnow.
-#    This file is part of SEPP, and some parts of the code are
-#    adopted from SATe software package
-#   (https://github.com/sate-dev/sate-core/blob/master/sate/alignment.py).
+#    This file is part of SEPP.
 #
 #    SEPP is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -20,6 +18,7 @@
 #    along with SEPP.  If not, see <http://www.gnu.org/licenses/>.
 ###########################################################################
 
+from contextlib import nullcontext
 import re
 # from sepp import #_LOG
 
@@ -39,12 +38,6 @@ try:
 except NameError:
     filetypes = io.IOBase
 
-
-_INDEL = re.compile(r"[-]")
-_DANGEROUS_NAME_CHARS = re.compile(r"[^a-zA-Z0-9]")
-
-DATASET_TAXA_ATTR = "taxon_sets"
-DATASET_CHAR_ATTR = "char_matrices"
 
 _LOG = get_logger(__name__)
 
@@ -98,44 +91,32 @@ def hamming_distance(seq1, seq2):
     return num_mismatch / non_gap
 
 
-def is_sequence_legal(seq):
-    """Check for illegal characters -- TODO:, currently returns True"""
-    return True
-
-
 def _read_fasta(src):
-    """generator that returns (name, sequence) tuples from either a FASTA
-    formatted file or file object.
-    Use MutableAlignment class instead of directly using this method
-    """
-    file_obj = None
+    """Yield FASTA records, closing files opened by the reader."""
     if isinstance(src, str):
         try:
-            file_obj = open(src, "r")
-        except IOError:
-            print(("The file `%s` does not exist, exiting gracefully" % src))
+            stream_context = open(src, 'r')
+        except OSError:
+            print(f'The file `{src}` does not exist, exiting gracefully')
+            raise
     elif isinstance(src, filetypes):
-        file_obj = src
+        stream_context = nullcontext(src)
     else:
-        raise TypeError('FASTA reader cannot recognize the source of %s' % src)
+        raise TypeError(f'Expected a FASTA path or file object, got {src!s}')
+
     name = None
-    seq_list = list()
-    for line_number, i in enumerate(file_obj):
-        if i.startswith('>'):
-            if name:
-                yield name, ''.join(seq_list)
-                seq_list = list()
-            name = i[1:].strip()
-        else:
-            seq = ''.join(i.strip().upper().split())
-            if not is_sequence_legal(seq):
-                raise Exception(
-                    "Error: illegal characeters in sequence at line %d" %
-                    line_number)
-            seq_list.append(seq)
-    yield name, ''.join(seq_list)
-    if isinstance(src, str):
-        file_obj.close()
+    sequence_parts = []
+    with stream_context as stream:
+        for line in stream:
+            if line.startswith('>'):
+                # Without a name, keep the sequence for the next record.
+                if name:
+                    yield name, ''.join(sequence_parts)
+                    sequence_parts.clear()
+                name = line[1:].strip()
+            else:
+                sequence_parts.append(''.join(line.split()).upper())
+        yield name, ''.join(sequence_parts)
 
 
 def _write_fasta(alignment, dest):
@@ -162,7 +143,6 @@ class ReadOnlyAlignment(Mapping, object):
     alignment"""
 
     def get_num_taxa(self):
-        """returns the number sequences"""
         return len(self.get_sequence_names())
 
     def get_p_distance(self):
@@ -224,24 +204,12 @@ class ReadOnlyAlignment(Mapping, object):
             write_func = _write_fasta
         write_func(self, file_obj)
 
-    def write_unaligned_fasta(self, filename):
-        """Writes the sequence data without gaps as FASTA, but note that the
-        lines may bet "ragged".
-        """
-        file_obj = open_with_intermediates(filename, 'w')
-        for name, seq in self.items():
-            file_obj.write('>%s\n%s\n' % (name, re.sub(_INDEL, '', seq)))
-        file_obj.close()
-
     def is_empty(self):
-        return self.__len__() < 1
+        return len(self) == 0
 
     def is_aligned(self):
-        if self.is_empty():
-            raise ValueError("The alignment is empty.\n")
-        else:
-            l0 = self.get_length()
-            return all(len(i) == l0 for i in self.values())
+        length = self.get_length()
+        return all(len(sequence) == length for sequence in self.values())
 
     def is_all_gap(self, pos):
         """Checks to see if a column is all gap column at position x"""
@@ -281,8 +249,7 @@ class MutableAlignment(dict, ReadOnlyAlignment, object):
     should be used mainly for holding alignments.
     """
     def __init__(self):
-        """creates an empty matrix"""
-        dict.__init__(self)
+        super().__init__()
         self.datatype = None
 
     def set_alignment(self, alignment):
@@ -290,12 +257,8 @@ class MutableAlignment(dict, ReadOnlyAlignment, object):
             self[name] = seq.upper()
 
     def read_filepath(self, filename, file_format='FASTA'):
-        """Augments the matrix by reading the filepath.
-        If duplicate sequence names are encountered then the old name will
-        be replaced.
-        """
-        file_obj = open(filename, 'r')
-        return self.read_file_object(file_obj, file_format=file_format)
+        with open(filename, 'r') as stream:
+            return self.read_file_object(stream, file_format=file_format)
 
     def read_file_object(self, file_obj, file_format='FASTA'):
         """Augments the matrix by reading the file object.
@@ -373,13 +336,12 @@ class MutableAlignment(dict, ReadOnlyAlignment, object):
             self[name] = self[name].replace("-", "")
 
     def get_hard_sub_alignment(self, sub_keys):
-        """Creates a new alignment with a subset of the taxa."""
-        new_alignment = MutableAlignment()
-        new_alignment.datatype = self.datatype
+        subset = MutableAlignment()
+        subset.datatype = self.datatype
         for key in sub_keys:
-            new_alignment[key] = self[key]
-        new_alignment.delete_all_gap()
-        return new_alignment
+            subset[key] = self[key]
+        subset.delete_all_gap()
+        return subset
 
 
 class ReadonlySubalignment(ReadOnlyAlignment):

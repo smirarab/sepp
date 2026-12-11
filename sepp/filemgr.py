@@ -36,16 +36,19 @@ _LOG = get_logger(__name__)
 
 
 def open_with_intermediates(filepath, mode):
-    """Opens a `filepath` in the `mode`, but will create intermediate
-       directories if they are absent."""
-    d = os.path.dirname(filepath)
-    if d:
-        if not os.path.exists(d):
-            os.makedirs(d)
-        elif not os.path.isdir(d):
-            raise IOError(
-                ('The file "%s" cannot be created because "%s" exists but is '
-                 'not a directory') % (filepath, d))
+    directory = os.path.dirname(filepath)
+    if directory and not os.path.isdir(directory):
+        if not os.path.exists(directory):
+            try:
+                os.makedirs(directory, exist_ok=True)
+            except OSError:
+                # Another caller may have created the directory or a file.
+                if not os.path.exists(directory):
+                    raise
+        if not os.path.isdir(directory):
+            raise OSError(
+                f'Cannot open {filepath}: {directory} is not a directory'
+            )
     return open(filepath, mode)
 
 

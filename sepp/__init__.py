@@ -19,6 +19,8 @@
 from operator import itemgetter
 import logging
 import os
+from threading import Lock
+from traceback import format_exc
 
 
 __all__ = ['algorithm', 'alignment', 'backtranslate',
@@ -47,21 +49,34 @@ def get_logging_level():
 
 
 __set_loggers = set()
+_logger_lock = Lock()
 
 
-def get_logger(name="sepp"):
+def _reset_logger_lock_after_fork():
+    global _logger_lock
+    # The thread that held the parent's lock may be absent in the child.
+    _logger_lock = Lock()
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_reset_logger_lock_after_fork)
+
+
+def get_logger(name='sepp'):
     logger = logging.getLogger(name)
-    if name not in __set_loggers:
+    with _logger_lock:
+        if name in __set_loggers:
+            return logger
         level = get_logging_level()
-        logging_formatter = logging.Formatter(
-            ("[%(asctime)s] %(filename)s (line %(lineno)d):"
-             " %(levelname) 8s: %(message)s"))
-        logging_formatter.datefmt = '%H:%M:%S'
+        handler = logging.StreamHandler()
+        handler.setLevel(level)
+        handler.setFormatter(logging.Formatter(
+            '%(asctime)s %(filename)s:%(lineno)d '
+            '%(levelname)8s %(message)s',
+            datefmt='%H:%M:%S',
+        ))
         logger.setLevel(level)
-        ch = logging.StreamHandler()
-        ch.setLevel(level)
-        ch.setFormatter(logging_formatter)
-        logger.addHandler(ch)
+        logger.addHandler(handler)
         __set_loggers.add(name)
     return logger
 
@@ -81,12 +96,7 @@ def reset_loggers():
 
 
 def log_exception(logger):
-    """Logs the exception trace to the logObj as an error"""
-    import traceback
-    import io
-    s = io.StringIO()
-    traceback.print_exc(None, s)
-    logger.debug(s.getvalue())
+    logger.debug(format_exc())
 
 
 os.sys.setrecursionlimit(1000000)
