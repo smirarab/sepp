@@ -1,4 +1,7 @@
-"""Check SPEC-2 behavior against the bundled tree references."""
+"""Check tree behavior against outputs from SEPP before the rewrite.
+
+The outputs were recorded from master at e1e5dc6.
+"""
 
 import builtins
 import gzip
@@ -16,7 +19,7 @@ from sepp.tree import PhylogeneticTree, is_valid_tree
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 REPO_ROOT = DATA_DIR.parents[2]
-SPEC2 = DATA_DIR / "clean_room" / "spec2"
+TREE_DATA_DIR = DATA_DIR / "regression" / "tree"
 LEAF_COUNT = "_leaf_count"
 
 
@@ -25,15 +28,15 @@ def load_reference(path):
         return json.load(stream)
 
 
-FUNCTIONS = load_reference(SPEC2 / "functions.json.gz")
-VALIDATION = FUNCTIONS["T-9_is_valid_tree"]
+FUNCTIONS = load_reference(TREE_DATA_DIR / "functions.json.gz")
+VALIDATION = FUNCTIONS["is_valid_tree"]
 TREE_CASES = {name: record for name, record in FUNCTIONS.items()
-              if name != "T-9_is_valid_tree"}
+              if name != "is_valid_tree"}
 DECOMPOSITIONS = {
     path.name.removesuffix(".json.gz"): load_reference(path)
-    for path in sorted((SPEC2 / "decompositions").glob("*.json.gz"))
+    for path in sorted((TREE_DATA_DIR / "decompositions").glob("*.json.gz"))
 }
-SINGLE_LEAF = load_reference(SPEC2 / "t5_single_leaf.json.gz")
+SINGLE_LEAF = load_reference(TREE_DATA_DIR / "single_leaf.json.gz")
 
 
 def load_base(fixture):
@@ -101,7 +104,7 @@ def function_cases(section, *leading):
     ]
 
 
-@pytest.mark.parametrize("fixture, case, expected", function_cases("T-1"))
+@pytest.mark.parametrize("fixture, case, expected", function_cases("init"))
 def test_tree_init(fixture, case, expected):
     if case == "non_tree_argument":
         with pytest.raises(AssertionError):
@@ -134,8 +137,8 @@ def test_tree_init_clears_existing_root_length():
 def test_count_and_ordered_leaf_names(fixture):
     tree = prepared_tree(fixture)
     record = TREE_CASES[fixture]
-    assert tree.count_leaves() == record["T-2_count_leaves"]
-    assert tree.leaf_node_names() == record["T-3_leaf_node_names"]
+    assert tree.count_leaves() == record["count_leaves"]
+    assert tree.leaf_node_names() == record["leaf_node_names"]
 
 
 @pytest.mark.parametrize("fixture", TREE_CASES)
@@ -149,13 +152,13 @@ def test_calc_splits(fixture):
     )
     summary["root_edge_count"] = getattr(tree.den_tree.seed_node.edge,
                                          LEAF_COUNT)
-    assert summary == TREE_CASES[fixture]["T-4_calc_splits"]
+    assert summary == TREE_CASES[fixture]["calc_splits"]
 
 
 @pytest.mark.parametrize(
     "method, fixture, case, expected",
-    function_cases("T-5_get_centroid_edge", "get_centroid_edge")
-    + function_cases("T-6_get_longest_edge", "get_longest_edge"),
+    function_cases("get_centroid_edge", "get_centroid_edge")
+    + function_cases("get_longest_edge", "get_longest_edge"),
 )
 def test_select_edge(method, fixture, case, expected):
     tree = prepared_tree(fixture)
@@ -258,7 +261,7 @@ def cut_tree_summary(tree):
 
 
 @pytest.mark.parametrize("fixture, case, expected",
-                         function_cases("T-8_bipartition_by_edge"))
+                         function_cases("bipartition_by_edge"))
 def test_bipartition(fixture, case, expected):
     tree = prepared_tree(fixture)
     edge_case, cache_setup = case.split(",")

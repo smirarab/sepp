@@ -1,4 +1,7 @@
-"""Check SPEC-3 behavior against the bundled clean-room reference outputs."""
+"""Check alignment and helper behavior against SEPP before the rewrite.
+
+The outputs were recorded from master at e1e5dc6.
+"""
 
 import builtins
 import errno
@@ -17,12 +20,12 @@ import pytest
 
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
-REFERENCE_DIR = DATA_DIR / "clean_room"
+REGRESSION_DIR = DATA_DIR / "regression"
 REPO_ROOT = DATA_DIR.parents[2]
 
 
 def load_reference(name):
-    with gzip.open(REFERENCE_DIR / "spec3" / f"{name}.json.gz",
+    with gzip.open(REGRESSION_DIR / "alignment" / f"{name}.json.gz",
                    "rt", encoding="utf-8") as stream:
         return json.load(stream)
 
@@ -128,7 +131,7 @@ def test_read_filepath(case, tmp_path):
 def repository_fasta_paths():
     fasta_paths = set()
     for path in DATA_DIR.rglob("*"):
-        if not path.is_file() or REFERENCE_DIR in path.parents:
+        if not path.is_file() or REGRESSION_DIR in path.parents:
             continue
         with path.open("rb") as stream:
             first_line = next((line.lstrip() for line in stream
@@ -161,11 +164,11 @@ def test_read_repository_fasta(relative_path, repository_fasta_paths):
     assert summaries[-len(expected["last"]):] == expected["last"]
 
 
-@pytest.mark.parametrize("case", ALIGNMENT["A-2"])
+@pytest.mark.parametrize("case", ALIGNMENT["read_only_alignment"])
 def test_read_only_alignment(case):
     from sepp.alignment import MutableAlignment
 
-    record = ALIGNMENT["A-2"][case]
+    record = ALIGNMENT["read_only_alignment"][case]
     options = record["input"]
     subject = MutableAlignment()
     subject.update(options["items"])
@@ -186,7 +189,7 @@ def test_read_only_alignment(case):
 def test_mutable_alignment_init():
     from sepp.alignment import MutableAlignment
 
-    expected = ALIGNMENT["A-3"]["init"]
+    expected = ALIGNMENT["mutable_alignment"]["init"]
     subject = MutableAlignment()
     assert isinstance(subject, dict) is expected["is_dict"]
     assert len(subject) == expected["len"]
@@ -194,11 +197,13 @@ def test_mutable_alignment_init():
     assert subject.datatype is expected["datatype"]
 
 
-@pytest.mark.parametrize("case", ALIGNMENT["A-3"]["get_hard_sub_alignment"])
+@pytest.mark.parametrize(
+    "case", ALIGNMENT["mutable_alignment"]["get_hard_sub_alignment"],
+)
 def test_hard_sub_alignment(case):
     from sepp.alignment import MutableAlignment
 
-    record = ALIGNMENT["A-3"]["get_hard_sub_alignment"][case]
+    record = ALIGNMENT["mutable_alignment"]["get_hard_sub_alignment"][case]
     options = record["input"]
     subject = MutableAlignment()
     subject.update(options["items"])
@@ -221,11 +226,11 @@ def test_hard_sub_alignment(case):
     assert [list(pair) for pair in subject.items()] == record["base_after"]
 
 
-@pytest.mark.parametrize("case", HELPERS["H-1"])
+@pytest.mark.parametrize("case", HELPERS["open_with_intermediates"])
 def test_open_with_intermediates(case, tmp_path, monkeypatch):
     from sepp.filemgr import open_with_intermediates
 
-    record = HELPERS["H-1"][case]
+    record = HELPERS["open_with_intermediates"][case]
     options = record["input"]
     if options["cwd"] is not None:
         monkeypatch.chdir(tmp_path)
@@ -286,13 +291,13 @@ import sys
 import sepp
 
 default = sepp.get_logger()
-first = sepp.get_logger("m5.probe")
-sepp.get_logger("m5.probe")
-logger = sepp.get_logger("m5.probe")
+first = sepp.get_logger("regression.probe")
+sepp.get_logger("regression.probe")
+logger = sepp.get_logger("regression.probe")
 configured = sepp.__dict__["__set_loggers"]
 result = {
     "default_name": default.name,
-    "same_object": first is logger is logging.getLogger("m5.probe"),
+    "same_object": first is logger is logging.getLogger("regression.probe"),
     "handlers_after_three_calls": len(logger.handlers),
     "handler_classes": [type(handler).__name__ for handler in logger.handlers],
     "logger_level": logging.getLevelName(logger.level),
@@ -410,10 +415,10 @@ def test_get_logger_after_fork(tmp_path):
 
 
 @pytest.mark.parametrize("case", [
-    name for name in HELPERS["H-2"] if name.startswith("SEPP_DEBUG=")
+    name for name in HELPERS["get_logger"] if name.startswith("SEPP_DEBUG=")
 ])
 def test_get_logger(case, tmp_path):
-    expected = HELPERS["H-2"][case]
+    expected = HELPERS["get_logger"][case]
     filename = "h2_probe.py"
     result, lines = run_probe(tmp_path, filename, LOGGER_PROBE,
                               expected["SEPP_DEBUG"])
@@ -454,8 +459,8 @@ class RecordCollector(logging.Handler):
 def test_log_exception_at_debug():
     from sepp import log_exception
 
-    expected = HELPERS["H-3"]["inside_except_debug_logger"]
-    logger = logging.Logger("m5.h3.debug", logging.DEBUG)
+    expected = HELPERS["log_exception"]["inside_except_debug_logger"]
+    logger = logging.Logger("regression.log_exception.debug", logging.DEBUG)
     collector = RecordCollector()
     logger.addHandler(collector)
     try:
@@ -481,7 +486,7 @@ import logging
 
 import sepp
 
-logger = sepp.get_logger("m5.h3.configured")
+logger = sepp.get_logger("regression.log_exception.configured")
 records = []
 handler = logging.Handler()
 handler.emit = records.append
@@ -498,7 +503,9 @@ print(json.dumps({
 
 
 def test_log_exception_is_filtered_at_default_level(tmp_path):
-    expected = HELPERS["H-3"]["inside_except_get_logger_default_level"]
+    expected = HELPERS["log_exception"][
+        "inside_except_get_logger_default_level"
+    ]
     result, _ = run_probe(tmp_path, "h3_probe.py", DEFAULT_LOG_LEVEL_PROBE,
                           debug=None)
     assert result == expected
