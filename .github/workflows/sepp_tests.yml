@@ -111,4 +111,4 @@ jobs:
     - name: linting
       shell: bash -el {0}
       run: |
-        flake8 split_sequences.py distribute_setup.py run_ensemble.py merge_script.py test/unittest/ sepp/
+        flake8 split_sequences.py run_ensemble.py merge_script.py test/unittest/ sepp/
