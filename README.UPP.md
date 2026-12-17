@@ -31,6 +31,7 @@ Nam Nguyen, Siavash Mirarab, Keerthana Kumar, and Tandy Warnow. `Ultra-large ali
 ### Note and Acknowledgment:
 - UPP bundles the following program into its distribution:
   1. hmmer: http://hmmer.janelia.org/    
+- The bundled binaries are separate programs under GPL-3.0; see [`tools/bundled/THIRD-PARTY-NOTICES.md`](tools/bundled/THIRD-PARTY-NOTICES.md).
 - UPP uses the [Dendropy](http://pythonhosted.org/DendroPy/) package.
 - UPP uses [PASTA] (https://github.com/smirarab/PASTA/) to estimate the backbone alignment and tree
 - UPP uses some code from [SATe](http://phylo.bio.ku.edu/software/sate/sate.html).
