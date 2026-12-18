@@ -8,6 +8,9 @@ import importlib.metadata
 import argparse
 from sepp import version
 
+# The notice and the licence text for the bundled tools, installed with them.
+NOTICE_FILES = ("THIRD-PARTY-NOTICES.md", "LICENSE-GPL-3.0.txt")
+
 
 def get_tools_dir(where):
     platform_name = platform.system()
@@ -23,8 +26,12 @@ def get_tools_dir(where):
 def get_tool_name(tool, bits):
     if platform.system() == "Darwin" or not bits:  # MAC doesn't have 32/64
         return tool
-    is_64bits = sys.maxsize > 2**32
-    return "%s-%s" % (tool, "64" if is_64bits else "32")
+    if sys.maxsize <= 2**32:
+        raise OSError(
+            "SEPP does not bundle tools for 32-bit Linux. Install HMMER and "
+            "pplacer for your system, and set their paths in SEPP's "
+            "main.config (see README.SEPP.md).")
+    return "%s-64" % tool
 
 
 class ConfigSepp(Command):
@@ -87,13 +94,6 @@ class ConfigSepp(Command):
             self.configfile, self.basepath))
 
     def run(self):
-        def get_tool_name(tool, bits):
-            # MAC doesn't have 32/64
-            if platform.system() == "Darwin" or not bits:
-                return tool
-            is_64bits = sys.maxsize > 2**32
-            return "%s-%s" % (tool, "64" if is_64bits else "32")
-
         # Create the default config file
         if not os.path.exists(self.basepath):
             os.mkdir(self.basepath)
@@ -112,6 +112,11 @@ class ConfigSepp(Command):
         self.copy_tool_to_lib("hmmalign")
         self.copy_tool_to_lib("hmmsearch")
         self.copy_tool_to_lib("hmmbuild")
+
+        # The notice and the licence text travel with the tools
+        for name in NOTICE_FILES:
+            shutil.copy2(os.path.join(os.getcwd(), "tools", "bundled", name),
+                         os.path.join(self.get_tools_dest(), name))
 
 
 class ConfigUPP(ConfigSepp):
